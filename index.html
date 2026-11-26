@@ -1,0 +1,188 @@
+<!DOCTYPE html>
+<html lang="es">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1">
+<meta name="theme-color" content="#111827">
+<title>Puerta · Despedida Naranja</title>
+<script src="https://unpkg.com/html5-qrcode@2.3.8/html5-qrcode.min.js"></script>
+<style>
+  * { box-sizing: border-box; }
+  body { margin: 0; font-family: system-ui, sans-serif; background: #111827; color: #fff; text-align: center; }
+  header { padding: 12px; font-weight: 700; font-size: 18px; background: #f97316; color: #111; }
+  #stats { font-size: 14px; color: #9ca3af; padding: 8px; }
+  #reader { width: 100%; max-width: 480px; margin: 0 auto; }
+  #reader video { border-radius: 12px; }
+  .box { padding: 16px; max-width: 480px; margin: 0 auto; }
+  input, button { font-size: 18px; padding: 12px; border-radius: 10px; border: none; width: 100%; margin-top: 8px; }
+  input { background: #374151; color: #fff; }
+  #manual { text-transform: uppercase; }
+  button { background: #f97316; color: #111; font-weight: 700; }
+  button.sec { background: #374151; color: #fff; }
+  #res { position: fixed; inset: 0; display: none; flex-direction: column; justify-content: center; align-items: center; padding: 20px; z-index: 99; }
+  #res.ok { background: #16a34a; } #res.mal { background: #dc2626; } #res.warn { background: #d97706; }
+  #res .t { font-size: 46px; font-weight: 900; line-height: 1.1; }
+  #res .n { font-size: 28px; margin-top: 14px; }
+  #res .d { font-size: 20px; margin-top: 10px; opacity: .9; }
+  #res .h { margin-top: 30px; font-size: 16px; opacity: .8; }
+  #app { display: none; }
+  #salir { background: none; color: #9ca3af; font-size: 14px; font-weight: 400; text-decoration: underline; }
+</style>
+</head>
+<body>
+<header>🎟️ Puerta · Despedida Naranja</header>
+
+<div id="login" class="box">
+  <p>Ingresá el PIN de la puerta</p>
+  <input id="pin" type="password" inputmode="numeric" placeholder="PIN">
+  <input id="puerta" placeholder="Nombre de esta puerta (ej: Puerta 1)">
+  <button id="btnEntrar">Entrar</button>
+  <p id="loginMsg" style="color:#f87171"></p>
+</div>
+
+<div id="app">
+  <div id="stats">Cargando…</div>
+  <div id="reader"></div>
+  <div class="box">
+    <button id="btnCam" style="display:none">📷 Activar cámara</button>
+    <input id="manual" placeholder="o escribí el código: ABCD-1234" maxlength="9">
+    <button class="sec" id="btnManual">Validar código</button>
+    <button id="salir">Cerrar sesión</button>
+  </div>
+</div>
+
+<div id="res"></div>
+
+<script>
+{
+  const API = 'https://script.google.com/macros/s/AKfycbwTd6tARbb2Dt0XqoJpMy-MdHYb_e-Fm3Eu3HH07FW67VtYYHeug8FafcnWiKqKONZt/exec';
+  let PIN = '', PUERTA = '', scanner = null, ocupado = false, ultimo = '', ultimoT = 0, timer = null;
+  const $ = id => document.getElementById(id);
+
+  function guardar(k, v) { try { localStorage.setItem(k, v); } catch (e) {} }
+  function leer(k) { try { return localStorage.getItem(k) || ''; } catch (e) { return ''; } }
+
+  async function api(datos) {
+    const r = await fetch(API, { method: 'POST', body: JSON.stringify(datos) });
+    const j = await r.json();
+    if (j.error) throw new Error(j.error);
+    return j;
+  }
+
+  PIN = leer('pin'); PUERTA = leer('puerta');
+  $('puerta').value = PUERTA;
+  if (PIN) probarPin();
+
+  $('btnEntrar').onclick = () => {
+    PIN = $('pin').value.trim();
+    PUERTA = $('puerta').value.trim() || 'Puerta';
+    guardar('puerta', PUERTA);
+    probarPin();
+  };
+  $('salir').onclick = () => { guardar('pin', ''); location.reload(); };
+  $('btnCam').onclick = iniciarCamara;
+  $('btnManual').onclick = () => validar($('manual').value);
+  $('manual').addEventListener('keydown', e => { if (e.key === 'Enter') validar($('manual').value); });
+  $('res').onclick = cerrar;
+
+  async function probarPin() {
+    $('loginMsg').textContent = 'Verificando…';
+    try {
+      const s = await api({ accion: 'stats', pin: PIN });
+      guardar('pin', PIN);
+      $('login').style.display = 'none';
+      $('app').style.display = 'block';
+      pintarStats(s);
+      iniciarCamara();
+      setInterval(actualizarStats, 20000);
+    } catch (err) {
+      PIN = ''; guardar('pin', '');
+      $('loginMsg').textContent = err.message;
+    }
+  }
+
+  async function actualizarStats() { try { pintarStats(await api({ accion: 'stats', pin: PIN })); } catch (e) {} }
+  function pintarStats(s) {
+    $('stats').textContent = 'Ingresaron ' + s.ingresados + ' de ' + s.pagadas + ' entradas vendidas · ' + PUERTA;
+  }
+
+  function iniciarCamara() {
+    if (scanner) return;
+    scanner = new Html5Qrcode('reader');
+    scanner.start({ facingMode: 'environment' }, { fps: 10, qrbox: 240 }, onLeido, () => {})
+      .then(() => { $('btnCam').style.display = 'none'; })
+      .catch(() => {
+        scanner = null;
+        $('btnCam').style.display = 'block';
+        $('btnCam').textContent = '📷 Activar cámara (revisá el permiso del navegador)';
+      });
+  }
+
+  function onLeido(txt) {
+    const ahora = Date.now();
+    if (ocupado || (txt === ultimo && ahora - ultimoT < 4000)) return;
+    ultimo = txt; ultimoT = ahora;
+    validar(txt);
+  }
+
+  async function validar(codigo) {
+    codigo = String(codigo || '').trim().toUpperCase();
+    const m = codigo.match(/[A-Z0-9]{4}-[A-Z0-9]{4}/);
+    if (!m) { mostrar('mal', 'QR NO VÁLIDO', 'No es una entrada de este evento', ''); return; }
+    ocupado = true;
+    mostrar('warn', 'Verificando…', '', '');
+    try {
+      const r = await api({ accion: 'validar', pin: PIN, codigo: m[0], puerta: PUERTA });
+      $('manual').value = '';
+      if (r.resultado === 'OK') {
+        vibrar(200); beep(880);
+        mostrar('ok', '✅ ADELANTE', 'Nº de sorteo ' + r.nro, r.nombre || '');
+        actualizarStats();
+      } else if (r.resultado === 'USADA') {
+        vibrar([300, 100, 300, 100, 300]); beep(220);
+        mostrar('mal', '⛔ YA INGRESÓ', 'Entrada Nº ' + r.nro + (r.nombre ? ' · ' + r.nombre : ''),
+          'Usada a las ' + r.hora + (r.puerta ? ' (' + r.puerta + ')' : ''));
+      } else if (r.resultado === 'NO_PAGADA') {
+        vibrar([300, 100, 300]); beep(220);
+        mostrar('mal', '⛔ NO PAGADA', 'Entrada Nº ' + r.nro, 'Esta entrada no figura como vendida');
+      } else {
+        vibrar([300, 100, 300]); beep(220);
+        mostrar('mal', '⛔ NO EXISTE', r.codigo || m[0], 'Posible entrada falsa');
+      }
+    } catch (err) {
+      mostrar('mal', 'ERROR', err.message, 'Revisá la conexión y volvé a escanear');
+    }
+  }
+
+  function mostrar(clase, t, n, d) {
+    const el = $('res');
+    clearTimeout(timer);
+    el.className = clase;
+    el.style.display = 'flex';
+    el.innerHTML = '<div class="t"></div><div class="n"></div><div class="d"></div>' +
+      (clase === 'warn' ? '' : '<div class="h">Tocá la pantalla para seguir</div>');
+    el.querySelector('.t').textContent = t;
+    el.querySelector('.n').textContent = n;
+    el.querySelector('.d').textContent = d;
+    if (clase === 'ok') timer = setTimeout(cerrar, 2500);
+  }
+
+  function cerrar() {
+    const el = $('res');
+    if (el.className === 'warn') return;
+    el.style.display = 'none';
+    ocupado = false;
+  }
+
+  function vibrar(p) { try { navigator.vibrate && navigator.vibrate(p); } catch (e) {} }
+  function beep(f) {
+    try {
+      const c = new (window.AudioContext || window.webkitAudioContext)();
+      const o = c.createOscillator(); o.frequency.value = f; o.connect(c.destination);
+      o.start(); o.stop(c.currentTime + 0.25);
+    } catch (e) {}
+  }
+}
+</script>
+</body>
+</html>
